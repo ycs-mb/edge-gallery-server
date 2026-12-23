@@ -103,6 +103,8 @@ android {
     abortOnError = false
     checkReleaseBuilds = false
   }
+  // android.util.Log is a throwing stub in JVM unit tests unless this is set.
+  testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 dependencies {
@@ -147,6 +149,8 @@ dependencies {
   implementation(libs.moshi.kotlin)
   kapt(libs.hilt.android.compiler)
   testImplementation(libs.junit)
+  // Real org.json for JVM unit tests; android.jar only ships stubs.
+  testImplementation(libs.org.json)
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.espresso.core)
   androidTestImplementation(platform(libs.androidx.compose.bom))
