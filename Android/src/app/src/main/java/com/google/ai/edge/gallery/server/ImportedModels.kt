@@ -62,6 +62,12 @@ object ImportedModelStore {
   /** Preferences key holding the listening port for the embedded HTTP server. */
   const val PREF_SERVER_PORT = "server_port"
 
+  /**
+   * Preferences key holding the address shown to clients. Display only: the server always listens
+   * on every interface.
+   */
+  const val PREF_SERVER_ADDRESS = "server_address"
+
   /** JSON file inside `context.filesDir` that lists every model imported so far. */
   const val IMPORTED_MODELS_FILE = "imported_models.json"
 

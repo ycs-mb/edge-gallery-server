@@ -267,7 +267,9 @@ class LlmServerService : Service() {
   }
 
   private fun startForegroundWithNotification(port: Int) {
-    val ip = findLocalIpv4() ?: "<unknown>"
+    val ip =
+      getSharedPreferences(ImportedModelStore.PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(ImportedModelStore.PREF_SERVER_ADDRESS, null) ?: findLocalIpv4() ?: "<unknown>"
     val activeModel = ServerModelHolder.activeModel?.name ?: "(no model loaded)"
 
     val tapIntent = buildTapPendingIntent()

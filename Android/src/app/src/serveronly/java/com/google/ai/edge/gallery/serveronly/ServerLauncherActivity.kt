@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -53,6 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.google.ai.edge.gallery.runtime.aicore.AICoreModelHelper
@@ -86,6 +89,12 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "ServerLauncher"
 
+/** Address shown until the user saves a different one. */
+private const val DEFAULT_SERVER_ADDRESS = "100.107.233.92"
+
+/** An IPv4 address or host name, without scheme, port or path. */
+private val ADDRESS_REGEX = Regex("[A-Za-z0-9.-]+")
+
 class ServerLauncherActivity : ComponentActivity() {
 
   private val notificationPermissionLauncher =
@@ -99,6 +108,11 @@ class ServerLauncherActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // Seed the default so the service's notification shows the same address as this screen.
+    val prefs = getSharedPreferences(ImportedModelStore.PREFS_NAME, Context.MODE_PRIVATE)
+    if (!prefs.contains(ImportedModelStore.PREF_SERVER_ADDRESS)) {
+      prefs.edit().putString(ImportedModelStore.PREF_SERVER_ADDRESS, DEFAULT_SERVER_ADDRESS).apply()
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
           PackageManager.PERMISSION_GRANTED) {
@@ -161,7 +175,9 @@ enum class ModelStatus { CHECKING, AVAILABLE, DOWNLOADABLE, DOWNLOADING, UNAVAIL
 private fun ServerLauncherActivity.PipStatusView() {
   val running = LlmServerService.isRunning
   val activeModel = ServerModelHolder.activeModel?.name
-  val localIp = findLocalIpv4() ?: "?"
+  val address =
+    getSharedPreferences(ImportedModelStore.PREFS_NAME, Context.MODE_PRIVATE)
+      .getString(ImportedModelStore.PREF_SERVER_ADDRESS, DEFAULT_SERVER_ADDRESS)
   val port = LlmServerService.DEFAULT_PORT
 
   Box(
@@ -179,7 +195,7 @@ private fun ServerLauncherActivity.PipStatusView() {
       )
       if (running) {
         Text(
-          "$localIp:$port",
+          "$address:$port",
           style = MaterialTheme.typography.bodySmall,
           textAlign = TextAlign.Center,
         )
@@ -203,7 +219,6 @@ private fun ServerLauncherScreen(onServerStateChanged: (Boolean) -> Unit) {
   val scope = rememberCoroutineScope()
 
   var serverRunning by remember { mutableStateOf(LlmServerService.isRunning) }
-  var localIp by remember { mutableStateOf(findLocalIpv4() ?: "<unknown>") }
   var activeModel by remember { mutableStateOf(ServerModelHolder.activeModel?.name) }
 
   val modelDefs = remember { AICoreModelFactory.AVAILABLE_MODELS }
@@ -215,6 +230,17 @@ private fun ServerLauncherScreen(onServerStateChanged: (Boolean) -> Unit) {
   }
   var defaultModelName by remember {
     mutableStateOf(prefs.getString(ImportedModelStore.PREF_DEFAULT_MODEL_NAME, null))
+  }
+  var address by remember {
+    mutableStateOf(
+      prefs.getString(ImportedModelStore.PREF_SERVER_ADDRESS, null) ?: DEFAULT_SERVER_ADDRESS
+    )
+  }
+  val saveAddress = { newAddress: String ->
+    prefs.edit().putString(ImportedModelStore.PREF_SERVER_ADDRESS, newAddress).apply()
+    address = newAddress
+    // Starting an already-running server only refreshes its notification.
+    if (LlmServerService.isRunning) LlmServerService.start(context, LlmServerService.runningPort)
   }
 
   LaunchedEffect(Unit) {
@@ -260,9 +286,10 @@ private fun ServerLauncherScreen(onServerStateChanged: (Boolean) -> Unit) {
     ) {
       StatusCard(
         running = serverRunning,
-        localIp = localIp,
+        address = address,
         port = LlmServerService.DEFAULT_PORT,
         activeModel = activeModel,
+        onSaveAddress = saveAddress,
       )
 
       ModelListCard(
@@ -320,20 +347,48 @@ private fun ServerLauncherScreen(onServerStateChanged: (Boolean) -> Unit) {
           serverRunning = false
           onServerStateChanged(false)
         },
-        onRefreshIp = { localIp = findLocalIpv4() ?: "<unknown>" },
+        onRefreshIp = { findLocalIpv4()?.let(saveAddress) },
       )
     }
   }
 }
 
 @Composable
-private fun StatusCard(running: Boolean, localIp: String, port: Int, activeModel: String?) {
+private fun StatusCard(
+  running: Boolean,
+  address: String,
+  port: Int,
+  activeModel: String?,
+  onSaveAddress: (String) -> Unit,
+) {
+  var addressInput by remember(address) { mutableStateOf(address) }
+  val newAddress = addressInput.trim()
+
   Card(modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       Text("Server status", fontWeight = FontWeight.SemiBold)
       Text(if (running) "Running" else "Stopped", style = MaterialTheme.typography.bodyLarge)
       HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-      Text("Listening on http://$localIp:$port", style = MaterialTheme.typography.bodyMedium)
+      Text("Listening on http://$address:$port", style = MaterialTheme.typography.bodyMedium)
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = addressInput,
+          onValueChange = { addressInput = it },
+          label = { Text("IP address") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+          modifier = Modifier.weight(1f),
+        )
+        Button(
+          onClick = { onSaveAddress(newAddress) },
+          enabled = newAddress != address && ADDRESS_REGEX.matches(newAddress),
+        ) {
+          Text("Save")
+        }
+      }
       Text(
         "POST to /v1/chat/completions from any client on the same network.",
         style = MaterialTheme.typography.bodySmall,
